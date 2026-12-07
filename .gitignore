@@ -1,0 +1,16 @@
+# ESP-IDF build output and downloaded components
+build/
+managed_components/
+.cache/
+sdkconfig.old
+
+# Python
+mac/.venv/
+__pycache__/
+
+# runtime data / logs
+mac/receiver.log
+mac/reports.csv
+mac/reports.v1.bak
+
+.DS_Store

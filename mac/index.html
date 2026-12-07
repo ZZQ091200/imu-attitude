@@ -1,0 +1,545 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IMU Monitor</title>
+<style>
+  :root {
+    color-scheme: light;
+    --bg: #f4f4f2; --surface: #fcfcfb; --line: #e3e2de; --grid: #ecebe7;
+    --text: #0b0b0b; --text-2: #52514e; --muted: #7a7975;
+    --s1: #2a78d6; --s2: #eb6834; --s3: #1baf7a;
+    --good: #0ca30c; --warn: #fab219;
+    --scene: #eef0f3;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      color-scheme: dark;
+      --bg: #111110; --surface: #1a1a19; --line: #2c2c2a; --grid: #252523;
+      --text: #f0efec; --text-2: #c3c2b7; --muted: #8f8e86;
+      --s1: #3987e5; --s2: #d95926; --s3: #199e70;
+      --scene: #141518;
+    }
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #111110; --surface: #1a1a19; --line: #2c2c2a; --grid: #252523;
+    --text: #f0efec; --text-2: #c3c2b7; --muted: #8f8e86;
+    --s1: #3987e5; --s2: #d95926; --s3: #199e70;
+    --scene: #141518;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text);
+    font: 14px/1.45 -apple-system, "PingFang SC", "Helvetica Neue", sans-serif; }
+  .num { font-variant-numeric: tabular-nums; }
+
+  header { display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
+    padding: 14px 20px; border-bottom: 1px solid var(--line); background: var(--surface); }
+  header h1 { font-size: 16px; margin: 0; font-weight: 650; }
+  .badge { display: inline-flex; align-items: center; gap: 8px; padding: 5px 12px; border-radius: 999px;
+    border: 1px solid var(--line); font-size: 13px; }
+  .badge .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+  .badge.high .dot { background: var(--good); box-shadow: 0 0 0 3px color-mix(in srgb, var(--good) 25%, transparent); }
+  .badge.low .dot { background: var(--s1); }
+  .meta { color: var(--text-2); font-size: 13px; }
+  .spacer { flex: 1; }
+  .tabs { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .tabs button { border: 0; background: transparent; color: var(--text-2); padding: 6px 14px; cursor: pointer; font: inherit; }
+  .tabs button.on { background: var(--bg); color: var(--text); font-weight: 600; }
+
+  main { padding: 16px 20px 28px; max-width: 1400px; margin: 0 auto; }
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
+  .card h2 { font-size: 13px; font-weight: 600; color: var(--text-2); margin: 0 0 10px; }
+  .tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 12px; }
+  .tile .k { color: var(--text-2); font-size: 12px; }
+  .tile .v { font-size: 26px; font-weight: 600; }
+  .tile .sub { color: var(--muted); font-size: 12px; margin-top: 2px; }
+  .swatch { display: inline-block; width: 10px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 6px; }
+
+  /* live */
+  .live { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 12px; }
+  #scene { position: relative; height: 520px; padding: 0; overflow: hidden; }
+  #scene canvas { display: block; border-radius: 12px; }
+  .overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    text-align: center; padding: 24px; background: color-mix(in srgb, var(--surface) 82%, transparent);
+    color: var(--text-2); font-size: 15px; }
+  .overlay[hidden] { display: none; }
+  .angles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+  .angles .tile { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+  .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
+  button.btn { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 8px;
+    padding: 7px 12px; cursor: pointer; font: inherit; }
+  button.btn:hover:not(:disabled) { border-color: var(--s1); }
+  button.btn:disabled { opacity: .45; cursor: default; }
+  #rt { width: 100%; height: 220px; display: block; }
+  .legend { display: flex; gap: 14px; font-size: 12px; color: var(--text-2); margin-bottom: 6px; flex-wrap: wrap; }
+
+  /* records */
+  .ranges { display: inline-flex; gap: 6px; }
+  .ranges button { background: transparent; border: 1px solid var(--line); color: var(--text-2);
+    border-radius: 999px; padding: 4px 12px; cursor: pointer; font: inherit; font-size: 12px; }
+  .ranges button.on { color: var(--text); border-color: var(--text-2); }
+  .charts { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 12px; margin-top: 12px; }
+  .chart { position: relative; }
+  .chart svg { display: block; width: 100%; }
+  .tip { position: absolute; pointer-events: none; background: var(--surface); border: 1px solid var(--line);
+    border-radius: 8px; padding: 6px 9px; font-size: 12px; box-shadow: 0 4px 14px rgba(0,0,0,.12);
+    white-space: nowrap; z-index: 2; }
+  .tip[hidden] { display: none; }
+  .empty { color: var(--muted); font-size: 13px; padding: 40px 0; text-align: center; }
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  th, td { text-align: right; padding: 6px 8px; border-bottom: 1px solid var(--grid); }
+  th:first-child, td:first-child { text-align: left; }
+  th { color: var(--text-2); font-weight: 500; position: sticky; top: 0; background: var(--surface); }
+  .tbl { max-height: 360px; overflow: auto; margin-top: 12px; }
+  .tag { font-size: 11px; color: var(--text-2); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; margin-left: 4px; }
+  [hidden] { display: none !important; }
+
+  @media (max-width: 900px) {
+    .live, .charts { grid-template-columns: 1fr; }
+    .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    #scene { height: 380px; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>IMU Monitor</h1>
+  <span class="badge" id="badge"><span class="dot"></span><span id="modeText">连接中…</span></span>
+  <span class="meta num" id="meta"></span>
+  <span class="spacer"></span>
+  <span class="tabs" role="tablist">
+    <button id="tabLive" role="tab">实时</button>
+    <button id="tabLog" role="tab">记录</button>
+  </span>
+</header>
+
+<main>
+  <!-- ======== live (high-speed) ======== -->
+  <section id="viewLive" class="live">
+    <div class="card" id="scene">
+      <div class="overlay" id="sceneOverlay">设备在低速模式（深度睡眠，定时汇报）。<br>按板子上的 BOOT 键进入高速模式，这里会自动开始实时显示。</div>
+    </div>
+    <div>
+      <div class="card">
+        <h2>当前姿态</h2>
+        <div class="angles">
+          <div class="tile"><div class="k"><span class="swatch" style="background:var(--s1)"></span>横滚 Roll</div><div class="v num" id="roll">--</div></div>
+          <div class="tile"><div class="k"><span class="swatch" style="background:var(--s2)"></span>俯仰 Pitch</div><div class="v num" id="pitch">--</div></div>
+          <div class="tile"><div class="k"><span class="swatch" style="background:var(--s3)"></span>航向 Yaw</div><div class="v num" id="yaw">--</div></div>
+        </div>
+        <div class="row">
+          <span class="meta num" id="liveMeta">—</span>
+          <span class="spacer"></span>
+          <button class="btn" id="zero" disabled>航向归零</button>
+        </div>
+        <div class="row" style="margin-top:8px">
+          <span class="meta" id="calState">—</span>
+          <span class="spacer"></span>
+          <button class="btn" id="setLevel" disabled title="把板子当前的姿态存为 0°（断电不丢）">设为基准</button>
+          <button class="btn" id="calib6" disabled title="依次把板子六个面朝上各静置 1 秒">六面校准</button>
+          <button class="btn" id="calCancel" disabled hidden>取消</button>
+        </div>
+      </div>
+      <div class="card" style="margin-top:12px">
+        <h2>最近 10 秒（°）</h2>
+        <div class="legend">
+          <span><span class="swatch" style="background:var(--s1)"></span>横滚</span>
+          <span><span class="swatch" style="background:var(--s2)"></span>俯仰</span>
+          <span><span class="swatch" style="background:var(--s3)"></span>航向</span>
+        </div>
+        <canvas id="rt"></canvas>
+      </div>
+      <div class="meta" style="margin-top:10px">模式由板子决定：BOOT 短按 = 回到低速（睡眠），长按 1.5 秒 = 航向归零。航向角没有磁力计校正，会缓慢漂移。</div>
+    </div>
+  </section>
+
+  <!-- ======== records (low-speed) ======== -->
+  <section id="viewLog" hidden>
+    <div class="tiles">
+      <div class="card tile"><div class="k">最新横滚</div><div class="v num" id="tRoll">--</div><div class="sub num" id="tRollSub"></div></div>
+      <div class="card tile"><div class="k">最新俯仰</div><div class="v num" id="tPitch">--</div><div class="sub num" id="tPitchSub"></div></div>
+      <div class="card tile"><div class="k">电量</div><div class="v num" id="tBat">--</div><div class="sub" id="tBatSub"></div></div>
+      <div class="card tile"><div class="k">送达率</div><div class="v num" id="tRate">--</div><div class="sub num" id="tRateSub"></div></div>
+    </div>
+    <div class="card">
+      <div class="row" style="margin-top:0">
+        <h2 style="margin:0">定时汇报</h2>
+        <span class="spacer"></span>
+        <span class="ranges" id="ranges">
+          <button data-h="1">1 小时</button><button data-h="6">6 小时</button>
+          <button data-h="24" class="on">24 小时</button><button data-h="0">全部</button>
+        </span>
+      </div>
+      <div class="charts">
+        <div>
+          <div class="legend" style="margin-top:12px">
+            <span><span class="swatch" style="background:var(--s1)"></span>横滚 (°)</span>
+            <span><span class="swatch" style="background:var(--s2)"></span>俯仰 (°)</span>
+            <span>○ 空心点 = 由下一次汇报补回</span>
+          </div>
+          <div class="chart" id="cAngles"></div>
+        </div>
+        <div>
+          <div class="legend" style="margin-top:12px"><span>电量 (%)</span></div>
+          <div class="chart" id="cBat"></div>
+        </div>
+      </div>
+      <div class="tbl">
+        <table>
+          <thead><tr><th>时间</th><th>序号</th><th>横滚</th><th>俯仰</th><th>电量</th><th>温度</th><th>静止</th><th>信号</th></tr></thead>
+          <tbody id="rows"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js" } }
+</script>
+<script type="module">
+import * as THREE from "three";
+
+const $ = (id) => document.getElementById(id);
+const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const fmtDeg = (v) => (v == null ? "--" : (v >= 0 ? "+" : "") + v.toFixed(1) + "°");
+const pad = (n) => String(n).padStart(2, "0");
+const fmtTime = (d) => `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+const ago = (d) => {
+  const s = Math.max(0, (Date.now() - d) / 1000);
+  if (s < 60) return `${Math.round(s)} 秒前`;
+  if (s < 3600) return `${Math.round(s / 60)} 分钟前`;
+  return `${(s / 3600).toFixed(1)} 小时前`;
+};
+
+const state = { device: { mode: "low" }, rows: [], stats: null, view: null, userPicked: false, rangeH: 24 };
+
+// ================================================================ 3D scene
+const sceneEl = $("scene");
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(window.devicePixelRatio);
+sceneEl.prepend(renderer.domElement);
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 100);
+camera.position.set(0, 3.4, 4.8);
+camera.lookAt(0, -0.1, 0);
+scene.add(new THREE.AmbientLight(0xffffff, 0.6));
+const sun = new THREE.DirectionalLight(0xffffff, 1.2);
+sun.position.set(3, 6, 4);
+scene.add(sun);
+const grid = new THREE.GridHelper(8, 16, 0x6b7280, 0x6b7280);
+grid.material.opacity = 0.18; grid.material.transparent = true;
+grid.position.y = -1.2;
+scene.add(grid);
+// board: body x = width, body y = top edge of the screen, body z = screen normal; three = (x, z, -y)
+const board = new THREE.Group();
+const W = 1.64, H = 2.0, D = 0.32;
+board.add(new THREE.Mesh(new THREE.BoxGeometry(W, D, H), new THREE.MeshStandardMaterial({ color: 0x3a404c, roughness: 0.6 })));
+const screenMesh = new THREE.Mesh(new THREE.PlaneGeometry(W * 0.86, H * 0.86),
+  new THREE.MeshStandardMaterial({ color: 0x0b2a38, emissive: 0x0a3a4e, roughness: 0.3 }));
+screenMesh.rotation.x = -Math.PI / 2;
+screenMesh.position.y = D / 2 + 0.001;
+board.add(screenMesh);
+board.add(new THREE.ArrowHelper(new THREE.Vector3(0, 0, -1), new THREE.Vector3(0, D / 2 + 0.01, 0), 0.8, 0xffa53a, 0.2, 0.14));
+scene.add(board);
+const target = new THREE.Quaternion();
+
+function resizeScene() {
+  const w = sceneEl.clientWidth, h = sceneEl.clientHeight;
+  if (!w || !h) return;
+  renderer.setSize(w, h);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+}
+function applySceneTheme() { scene.background = new THREE.Color(css("--scene")); }
+applySceneTheme();
+
+// ================================================================ realtime chart (canvas, last 10 s)
+const rt = $("rt");
+const RT_WIN = 10000;
+const rtBuf = [];   // {t, r, p, y}
+function drawRT() {
+  const dpr = window.devicePixelRatio || 1;
+  const w = rt.clientWidth, h = rt.clientHeight;
+  if (!w) return;
+  if (rt.width !== w * dpr) { rt.width = w * dpr; rt.height = h * dpr; }
+  const g = rt.getContext("2d");
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, w, h);
+  const L = 36, R = 6, T = 6, B = 18;
+  const now = performance.now();
+  while (rtBuf.length && now - rtBuf[0].t > RT_WIN) rtBuf.shift();
+  let lo = -10, hi = 10;
+  for (const s of rtBuf) for (const v of [s.r, s.p, s.y]) { if (v < lo) lo = v; if (v > hi) hi = v; }
+  const step = niceStep((hi - lo) / 4);
+  lo = Math.floor(lo / step) * step; hi = Math.ceil(hi / step) * step;
+  const X = (t) => L + (1 - (now - t) / RT_WIN) * (w - L - R);
+  const Y = (v) => T + (hi - v) / (hi - lo) * (h - T - B);
+  g.font = "11px -apple-system, sans-serif";
+  g.fillStyle = css("--muted"); g.strokeStyle = css("--grid"); g.lineWidth = 1;
+  for (let v = lo; v <= hi + 1e-9; v += step) {
+    const y = Math.round(Y(v)) + 0.5;
+    g.beginPath(); g.moveTo(L, y); g.lineTo(w - R, y); g.stroke();
+    g.textAlign = "right"; g.textBaseline = "middle"; g.fillText(Math.round(v), L - 6, y);
+  }
+  g.textBaseline = "top";
+  for (let s = 0; s <= 10; s += 5) {
+    g.textAlign = s === 0 ? "right" : s === 10 ? "left" : "center";
+    g.fillText(s === 0 ? "现在" : `-${s}s`, X(now - s * 1000), h - B + 4);
+  }
+  const series = [["r", "--s1"], ["p", "--s2"], ["y", "--s3"]];
+  g.lineWidth = 2; g.lineJoin = "round";
+  for (const [k, c] of series) {
+    g.strokeStyle = css(c); g.beginPath();
+    rtBuf.forEach((s, i) => (i ? g.lineTo(X(s.t), Y(s[k])) : g.moveTo(X(s.t), Y(s[k]))));
+    g.stroke();
+  }
+}
+function niceStep(x) {
+  const p = Math.pow(10, Math.floor(Math.log10(Math.max(x, 1e-6))));
+  const m = x / p;
+  return (m <= 1 ? 1 : m <= 2 ? 2 : m <= 5 ? 5 : 10) * p;
+}
+
+function frame() {
+  if (state.view === "live") {
+    board.quaternion.slerp(target, 0.5);
+    renderer.render(scene, camera);
+    drawRT();
+  }
+  requestAnimationFrame(frame);
+}
+
+// ================================================================ SVG line chart with hover
+const NS = "http://www.w3.org/2000/svg";
+function el(tag, attrs, parent) {
+  const e = document.createElementNS(NS, tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (parent) parent.appendChild(e);
+  return e;
+}
+/** series: [{name, color(var), unit, pts:[{t:Date, v, hollow}]}] */
+function lineChart(host, series, { height = 260, yPad = 1, fixed = null } = {}) {
+  host.innerHTML = "";
+  const all = series.flatMap((s) => s.pts);
+  if (!all.length) { host.innerHTML = '<div class="empty">这个时间范围内还没有汇报</div>'; return; }
+  const w = host.clientWidth || 600, h = height;
+  const L = 40, R = 46, T = 10, B = 24;
+  let t0 = Math.min(...all.map((p) => +p.t)), t1 = Math.max(...all.map((p) => +p.t));
+  if (t1 - t0 < 60000) { t0 -= 30000; t1 += 30000; }
+  let lo, hi;
+  if (fixed) [lo, hi] = fixed;
+  else {
+    lo = Math.min(...all.map((p) => p.v)) - yPad; hi = Math.max(...all.map((p) => p.v)) + yPad;
+  }
+  const step = niceStep((hi - lo) / 4);
+  lo = Math.floor(lo / step) * step; hi = Math.ceil(hi / step) * step;
+  const X = (t) => L + (t - t0) / (t1 - t0) * (w - L - R);
+  const Y = (v) => T + (hi - v) / (hi - lo || 1) * (h - T - B);
+  const svg = el("svg", { viewBox: `0 0 ${w} ${h}`, height: h, role: "img" }, host);
+  const muted = css("--muted");
+  for (let v = lo; v <= hi + 1e-9; v += step) {
+    el("line", { x1: L, x2: w - R, y1: Y(v), y2: Y(v), stroke: css("--grid"), "stroke-width": 1 }, svg);
+    el("text", { x: L - 6, y: Y(v), "text-anchor": "end", "dominant-baseline": "middle", "font-size": 11, fill: muted }, svg)
+      .textContent = +v.toFixed(2);
+  }
+  const span = t1 - t0;
+  for (let i = 0; i <= 4; i++) {
+    const t = new Date(t0 + span * i / 4);
+    const label = span > 36 * 3600e3 ? `${pad(t.getMonth() + 1)}-${pad(t.getDate())}` : `${pad(t.getHours())}:${pad(t.getMinutes())}`;
+    el("text", { x: X(+t), y: h - 6, "text-anchor": i === 0 ? "start" : i === 4 ? "end" : "middle", "font-size": 11, fill: muted }, svg).textContent = label;
+  }
+  const gapMs = Math.max(...series.map((s) => s.gapMs || Infinity));
+  for (const s of series) {
+    const c = css(s.color);
+    let d = "", prev = null;
+    for (const p of s.pts) {
+      const brk = prev && (+p.t - +prev.t) > (s.gapMs || Infinity);
+      d += `${!prev || brk ? "M" : "L"}${X(+p.t).toFixed(1)},${Y(p.v).toFixed(1)}`;
+      prev = p;
+    }
+    el("path", { d, fill: "none", stroke: c, "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round" }, svg);
+    for (const p of s.pts) if (p.hollow)
+      el("circle", { cx: X(+p.t), cy: Y(p.v), r: 4, fill: css("--surface"), stroke: c, "stroke-width": 2 }, svg);
+    const last = s.pts[s.pts.length - 1];
+    if (last && series.length > 1)
+      el("text", { x: X(+last.t) + 6, y: Y(last.v), "dominant-baseline": "middle", "font-size": 11, fill: css("--text-2") }, svg)
+        .textContent = s.short;
+  }
+  // hover: crosshair + tooltip on nearest time
+  const cross = el("line", { y1: T, y2: h - B, stroke: muted, "stroke-width": 1, "stroke-dasharray": "3 3", visibility: "hidden" }, svg);
+  const dots = series.map((s) => el("circle", { r: 5, fill: css(s.color), stroke: css("--surface"), "stroke-width": 2, visibility: "hidden" }, svg));
+  const tip = document.createElement("div"); tip.className = "tip"; tip.hidden = true; host.appendChild(tip);
+  const hit = el("rect", { x: L, y: 0, width: w - L - R, height: h, fill: "transparent" }, svg);
+  const times = [...new Set(all.map((p) => +p.t))].sort((a, b) => a - b);
+  hit.addEventListener("mousemove", (ev) => {
+    const rect = svg.getBoundingClientRect();
+    const mx = (ev.clientX - rect.left) * (w / rect.width);
+    const tm = t0 + (mx - L) / (w - L - R) * (t1 - t0);
+    let best = times[0];
+    for (const t of times) if (Math.abs(t - tm) < Math.abs(best - tm)) best = t;
+    cross.setAttribute("x1", X(best)); cross.setAttribute("x2", X(best)); cross.setAttribute("visibility", "visible");
+    let html = `<div style="color:var(--text-2)">${fmtTime(new Date(best))}</div>`;
+    series.forEach((s, i) => {
+      const p = s.pts.find((q) => +q.t === best);
+      if (!p) { dots[i].setAttribute("visibility", "hidden"); return; }
+      dots[i].setAttribute("cx", X(best)); dots[i].setAttribute("cy", Y(p.v)); dots[i].setAttribute("visibility", "visible");
+      html += `<div><span class="swatch" style="background:var(${s.color})"></span>${s.name} <b class="num">${p.v.toFixed(s.digits ?? 2)}${s.unit}</b>${p.hollow ? ' <span class="tag">补回</span>' : ""}</div>`;
+    });
+    tip.innerHTML = html; tip.hidden = false;
+    const px = X(best) / w * rect.width;
+    tip.style.left = Math.min(px + 12, rect.width - tip.offsetWidth - 4) + "px";
+    tip.style.top = "8px";
+  });
+  hit.addEventListener("mouseleave", () => {
+    tip.hidden = true; cross.setAttribute("visibility", "hidden");
+    dots.forEach((d) => d.setAttribute("visibility", "hidden"));
+  });
+}
+
+// ================================================================ records view
+function rowsInRange() {
+  const rows = state.rows.map((r) => ({ ...r, t: new Date(r.time) }));
+  if (!state.rangeH) return rows;
+  const from = Date.now() - state.rangeH * 3600e3;
+  return rows.filter((r) => +r.t >= from);
+}
+function renderLog() {
+  const rows = rowsInRange();
+  const im = (state.device.interval_min || 1) * 60e3;
+  const gap = im * 3.5;   // break the line where reports are really missing
+  lineChart($("cAngles"), [
+    { name: "横滚", short: "横滚", color: "--s1", unit: "°", gapMs: gap, pts: rows.map((r) => ({ t: r.t, v: r.roll, hollow: r.backfilled })) },
+    { name: "俯仰", short: "俯仰", color: "--s2", unit: "°", gapMs: gap, pts: rows.map((r) => ({ t: r.t, v: r.pitch, hollow: r.backfilled })) },
+  ], { height: 260, yPad: 0.5 });
+  const bat = rows.filter((r) => r.battery != null);
+  lineChart($("cBat"), [{ name: "电量", color: "--s1", unit: "%", digits: 0, gapMs: gap,
+    pts: bat.map((r) => ({ t: r.t, v: r.battery })) }], { height: 260, fixed: [0, 100] });
+
+  const tb = $("rows");
+  tb.innerHTML = "";
+  for (const r of rows.slice(-200).reverse()) {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td class="num">${fmtTime(r.t)}${r.backfilled ? '<span class="tag">补回</span>' : ""}</td>` +
+      `<td class="num">${r.seq}</td><td class="num">${r.roll.toFixed(2)}°</td><td class="num">${r.pitch.toFixed(2)}°</td>` +
+      `<td class="num">${r.battery == null ? "--" : r.battery + "%"}${r.charging ? " ⚡" : ""}</td>` +
+      `<td class="num">${r.temp == null ? "--" : r.temp + "℃"}</td><td>${r.backfilled ? "--" : r.stationary ? "是" : "否"}</td>` +
+      `<td class="num">${r.rssi == null ? "--" : r.rssi + " dBm"}</td>`;
+    tb.appendChild(tr);
+  }
+  renderTiles();
+}
+function renderTiles() {
+  const live = state.rows.filter((r) => !r.backfilled);
+  const last = live[live.length - 1];
+  $("tRoll").textContent = last ? fmtDeg(last.roll) : "--";
+  $("tPitch").textContent = last ? fmtDeg(last.pitch) : "--";
+  $("tRollSub").textContent = $("tPitchSub").textContent = last ? `#${last.seq} · ${ago(new Date(last.time))}` : "";
+  const b = state.device.battery ?? last?.battery;
+  $("tBat").textContent = b == null ? "--" : b + "%";
+  $("tBatSub").textContent = state.device.charging ? "充电中" : (b == null ? "" : "使用电池");
+  const s = state.stats;
+  if (s && s.expected) {
+    $("tRate").textContent = ((s.direct + s.backfilled) / s.expected * 100).toFixed(1) + "%";
+    $("tRateSub").textContent = `直接 ${s.direct} · 补回 ${s.backfilled} · 丢失 ${s.missing}`;
+  }
+}
+
+// ================================================================ header / mode
+function renderHeader() {
+  const d = state.device, high = d.mode === "high";
+  $("badge").className = "badge " + (high ? "high" : "low");
+  $("modeText").textContent = high ? "高速 · 实时传输" : "低速 · 定时记录";
+  const parts = [];
+  if (d.interval_min) parts.push(`汇报间隔 ${d.interval_min >= 60 ? d.interval_min / 60 + " 小时" : d.interval_min + " 分钟"}`);
+  if (d.last_seen) parts.push(`最近通信 ${ago(new Date(d.last_seen))}`);
+  if (!high && d.last_seen && d.interval_min) {
+    const next = new Date(new Date(state.rows.at(-1)?.time || d.last_seen).getTime() + d.interval_min * 60e3);
+    parts.push(`下次约 ${pad(next.getHours())}:${pad(next.getMinutes())}`);
+  }
+  $("meta").textContent = parts.join(" · ");
+  $("sceneOverlay").hidden = high;
+  $("zero").disabled = !high;
+  if (!high) { $("setLevel").disabled = $("calib6").disabled = true; $("calState").textContent = "—"; }
+}
+function setView(v) {
+  state.view = v;
+  $("viewLive").hidden = v !== "live";
+  $("viewLog").hidden = v !== "log";
+  $("tabLive").classList.toggle("on", v === "live");
+  $("tabLog").classList.toggle("on", v === "log");
+  if (v === "live") requestAnimationFrame(resizeScene);
+  else renderLog();
+}
+function onMode() {
+  renderHeader();
+  // follow the board unless the user just picked a tab by hand
+  if (!state.userPicked) setView(state.device.mode === "high" ? "live" : "log");
+  state.userPicked = false;
+}
+$("tabLive").onclick = () => { state.userPicked = true; setView("live"); };
+$("tabLog").onclick = () => { state.userPicked = true; setView("log"); };
+document.querySelectorAll("#ranges button").forEach((b) => b.onclick = () => {
+  document.querySelectorAll("#ranges button").forEach((x) => x.classList.toggle("on", x === b));
+  state.rangeH = +b.dataset.h; renderLog();
+});
+
+// ================================================================ socket
+let ws;
+function connect() {
+  ws = new WebSocket(`ws://${location.host}/ws`);
+  ws.onmessage = (ev) => {
+    const m = JSON.parse(ev.data);
+    if (m.kind === "hello") {
+      state.device = m.device; state.rows = m.rows; state.stats = m.stats;
+      state.userPicked = false; onMode();
+      if (state.view === "log") renderLog();
+    } else if (m.kind === "mode") {
+      state.device = m.device; onMode();
+    } else if (m.kind === "report") {
+      state.device = m.device; state.stats = m.stats;
+      state.rows.push(...m.rows);
+      state.rows.sort((a, b) => (a.time < b.time ? -1 : 1));
+      renderHeader();
+      if (state.view === "log") renderLog(); else renderTiles();
+    } else if (m.kind === "att") {
+      if (state.device.mode !== "high") { state.device.mode = "high"; onMode(); }
+      const [w, x, y, z] = m.q;
+      target.set(x, z, -y, w);
+      $("roll").textContent = fmtDeg(m.roll);
+      $("pitch").textContent = fmtDeg(m.pitch);
+      $("yaw").textContent = fmtDeg(m.yaw);
+      const f = m.flags ?? 0, busy = f & 96;
+      $("calState").textContent = (f & 32) ? "六面校准中：按板子屏幕提示，依次让每个面朝上静置"
+        : (f & 64) ? "正在记录基准，请保持静止…"
+        : `加速度计 ${f & 16 ? "已校准" : "未校准"} · 基准 ${f & 8 ? "已设定" : "未设定"}`;
+      $("setLevel").disabled = $("calib6").disabled = !!busy;
+      $("calCancel").hidden = $("calCancel").disabled = !busy;
+      $("liveMeta").textContent = `${m.hz} Hz · 电量 ${m.battery ?? "--"}%${m.charging ? " 充电中" : ""}`;
+      rtBuf.push({ t: performance.now(), r: m.roll, p: m.pitch, y: m.yaw });
+      state.device.last_seen = m.last_seen;
+    }
+  };
+  ws.onclose = () => {
+    $("modeText").textContent = "接收程序未运行，重连中…";
+    $("badge").className = "badge";
+    setTimeout(connect, 2000);
+  };
+}
+const send = (cmd) => ws && ws.send(JSON.stringify({ cmd }));
+$("zero").onclick = () => send("zero_yaw");
+$("setLevel").onclick = () => send("set_level");
+$("calib6").onclick = () => send("calib6");
+$("calCancel").onclick = () => send("cancel");
+
+window.addEventListener("resize", () => { resizeScene(); if (state.view === "log") renderLog(); });
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { applySceneTheme(); if (state.view === "log") renderLog(); });
+setInterval(() => { renderHeader(); if (state.view === "log") renderTiles(); }, 10000);
+setView("log");
+connect();
+frame();
+</script>
+</body>
+</html>
